@@ -1,0 +1,530 @@
+\documentclass[12pt,a4paper]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{amsmath}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{float}
+\usepackage{graphicx}
+\usepackage[table]{xcolor}
+\usepackage{hyperref}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=blue!50!black,
+    urlcolor=blue!50!black,
+    pdftitle={Parallel N-Body Simulation Report},
+    pdfauthor={Omar Tamer Omar Kamel, Ahmed ElBaramouny, Ahmed Hamada, Hesham ElAfandi, Omar Ashraf}
+}
+
+\setlength{\parskip}{0.6em}
+\setlength{\parindent}{0pt}
+\renewcommand{\arraystretch}{1.2}
+
+\newcommand{\seqtime}[1]{T_{\mathrm{seq}}(#1)}
+
+\tikzset{
+    process/.style={
+        rectangle,
+        rounded corners,
+        draw=blue!60!black,
+        fill=blue!6,
+        thick,
+        minimum width=4.0cm,
+        minimum height=0.95cm,
+        align=center
+    },
+    decision/.style={
+        diamond,
+        draw=orange!70!black,
+        fill=orange!10,
+        thick,
+        aspect=2.0,
+        align=center,
+        inner sep=1.5pt
+    },
+    note/.style={
+        rectangle,
+        rounded corners,
+        draw=gray!70,
+        fill=gray!8,
+        dashed,
+        minimum width=4.2cm,
+        minimum height=0.95cm,
+        align=center
+    },
+    line/.style={
+        -{Latex[length=3mm]},
+        thick
+    }
+}
+
+\begin{document}
+
+\pagenumbering{gobble}
+
+\begin{titlepage}
+\centering
+\includegraphics[width=0.2\textwidth]{ainshams.png}\par
+\vspace{0.8cm}
+{\Large Ain Shams University\par}
+\vspace{0.3cm}
+{\Huge \textbf{Parallel N-Body Simulation}\par}
+\vspace{0.4cm}
+{\Large Final Report\par}
+\vspace{1cm}
+
+\begin{tabular}{rl}
+\textbf{Course:} & High-performance Computing \\
+\textbf{Course Code:} & CSE455 \\
+\textbf{Semester:} & Spring 2026 \\
+\end{tabular}
+
+\vspace{1.5cm}
+
+\renewcommand{\arraystretch}{1.4}
+\begin{tabular}{|p{8cm}|}
+\hline
+\rowcolor{gray!15}\textbf{Student Name} \\
+\hline
+Omar Tamer Omar Kamel \\
+\hline
+Ahmed Ehab ElBaramouny \\
+\hline
+Ahmed Mohamed Mohamed \\
+\hline
+Hesham Mohamed ElAfandy \\
+\hline
+Omar Ashraf ElSayed Younes \\
+\hline
+\end{tabular}
+
+\vfill
+
+{\large \today\par}
+\end{titlepage}
+
+\clearpage
+\pagenumbering{roman}
+\tableofcontents
+\clearpage
+\pagenumbering{arabic}
+
+\begin{abstract}
+This report presents the design, implementation, and evaluation of a parallel N-body simulation developed in three forms: a sequential baseline, an OpenMP shared-memory version, and an MPI distributed-memory version. The project uses a shared simulation core for particle representation, file parsing, timing, and Newtonian force computation so that the comparison focuses on execution strategy rather than mathematical differences between implementations. Experimental results were collected for increasing particle counts of 32, 128, and 512 using identical simulation parameters. The report analyzes execution time, speedup, efficiency, scalability behavior, communication cost in MPI, thread efficiency in OpenMP, load balancing, and the main bottlenecks of the current design. A solution-level flowchart is also included to explain the overall workflow of the simulation independent of code details.
+\end{abstract}
+\clearpage
+
+\section{Introduction}
+
+\subsection{Overview of N-Body Simulation}
+
+The N-body problem models a system of particles that interact with one another through pairwise forces. In this project, each particle attracts every other particle according to a simplified gravitational law in two dimensions. For every timestep, the simulator must compute the net force acting on each particle, convert that force into acceleration, update velocity, and then update position.
+
+The computational challenge comes from the force phase. If the system contains $N$ particles, each particle must inspect the other $N - 1$ particles, which makes the direct method $\mathcal{O}(N^2)$ per iteration. That quadratic growth is exactly why the problem is a good candidate for high-performance computing techniques. As the number of particles grows, the amount of work increases quickly, and parallel execution becomes increasingly valuable.
+
+\subsection{Objectives of the Project}
+
+The objectives of the project were the following:
+
+\begin{itemize}
+    \item implement a correct sequential N-body solver that acts as a reference baseline,
+    \item implement an OpenMP version that exploits shared-memory parallelism through threads,
+    \item implement an MPI version that exploits distributed-memory parallelism through processes,
+    \item keep the simulation logic consistent across all versions through shared core modules,
+    \item evaluate execution time, speedup, and efficiency for increasing particle counts,
+    \item analyze the relative strengths and limitations of the three approaches.
+\end{itemize}
+
+\subsection{Submission Deliverables}
+
+The project deliverables from the assignment are addressed by the repository structure and the generated report content:
+
+\begin{itemize}
+    \item \textbf{Source code}: the project contains a sequential implementation, an OpenMP implementation, an MPI implementation, and shared core modules for the common logic.
+    \item \textbf{Experimental results}: timing summaries are stored in the \texttt{results/} directory and are analyzed in this report.
+    \item \textbf{Performance analysis}: the report compares scalability, overhead, efficiency, load balance, and bottlenecks across the three approaches.
+    \item \textbf{Final report}: this document provides the required explanation of the problem, implementation, results, discussion, and conclusion.
+\end{itemize}
+
+\section{Implementation Details}
+
+\subsection{Project Organization}
+
+The codebase is intentionally organized so that all implementations share the same mathematical model and file formats while differing only in execution style. This makes the comparison fairer and also simplifies debugging because a physics-related issue only has to be fixed once in the common core.
+
+\begin{table}[H]
+\centering
+\begin{tabular}{>{\raggedright\arraybackslash}p{2.8cm} >{\raggedright\arraybackslash}p{10.5cm}}
+\toprule
+\textbf{Directory} & \textbf{Purpose} \\
+\midrule
+\texttt{core/} & Shared data types, input parsing, summary output, timing utilities, and the force and state-update routines used by all implementations. \\
+\texttt{sequential/} & Reference single-process version of the simulation. \\
+\texttt{openmp/} & Shared-memory parallel version using OpenMP directives. \\
+\texttt{mpi/} & Distributed-memory parallel version using MPI communication primitives. \\
+\texttt{data/} & Prepared input datasets with different particle counts. \\
+\texttt{results/} & Generated benchmark summary files for the tested configurations. \\
+\texttt{report/} & Written documentation for the project, including this report. \\
+\texttt{docs/} & File format reference, code walkthroughs, and course reference material. \\
+\bottomrule
+\end{tabular}
+\caption{Repository organization and responsibility of each folder.}
+\end{table}
+
+\subsection{Physics Model and Numerical Update}
+
+The simulation uses a classical Newtonian gravitational interaction model with a softening term. The force on particle $i$ is computed by summing the contributions of all other particles:
+
+\[
+\vec{F}_i = \sum_{j \neq i} G \, m_i m_j \, \frac{\vec{r}_{ij}}{\left(\lVert \vec{r}_{ij} \rVert^2 + \epsilon^2\right)^{3/2}}
+\]
+
+where $\vec{r}_{ij} = (x_j - x_i, y_j - y_i)$, $G$ is the gravitational constant, and $\epsilon$ is the softening constant. The softening term avoids numerical instability when two particles become extremely close to one another.
+
+After the net force is known, the implementation applies an explicit update:
+
+\[
+\vec{a}_i = \frac{\vec{F}_i}{m_i}, \qquad
+\vec{v}_i^{\, new} = \vec{v}_i + \vec{a}_i \, dt, \qquad
+\vec{x}_i^{\, new} = \vec{x}_i + \vec{v}_i^{\, new} dt
+\]
+
+This update is simple and efficient, which makes it suitable for comparing parallel execution strategies. All three versions preserve the same timestep order:
+
+\begin{enumerate}
+    \item reset force accumulators,
+    \item compute forces using the current particle state,
+    \item update velocity and position after all forces are available.
+\end{enumerate}
+
+Maintaining that order is important. If a particle were updated before the rest of the system completed the force phase, later force calculations would read a mixed state containing both old and new positions, which would make the timestep inconsistent.
+
+\subsection{Data Structures Used}
+
+The shared core uses a small set of simple but effective data structures:
+
+\begin{itemize}
+    \item \texttt{Vec2}: stores a two-dimensional quantity with \texttt{x} and \texttt{y} components. It is reused for position, velocity, and force.
+    \item \texttt{Particle}: stores the particle identifier, mass, position, velocity, and the accumulated force for the current timestep.
+    \item \texttt{SimulationConfig}: stores the particle count, number of iterations, timestep size, gravitational constant, and softening constant.
+    \item \texttt{std::vector<Particle>}: stores the full particle set in each implementation.
+\end{itemize}
+
+This design is easy to understand and keeps the sequential, OpenMP, and MPI programs aligned. The use of a shared particle vector also means the force routine can be reused directly in every version without rewriting the core physics.
+
+\subsection{Input, Output, and Timing Design}
+
+Each input file begins with a configuration header containing the number of particles, the number of iterations, the timestep size, the gravitational constant, and the softening value. The remaining lines contain per-particle data in the form:
+
+\[
+\texttt{id \; mass \; pos\_x \; pos\_y \; vel\_x \; vel\_y}
+\]
+
+The shared input loader validates these values before execution begins. This helps catch malformed input files, non-positive masses, and invalid numerical parameters early.
+
+For performance reporting, each implementation can write a plain-text summary file containing the implementation name, particle count, number of iterations, timestep, gravitational constant, softening, elapsed time, and worker count information. The sequential and OpenMP versions use a shared \texttt{Timer} utility based on \texttt{std::chrono::steady\_clock}. The MPI version uses \texttt{MPI\_Wtime()} and then reduces the final runtime using \texttt{MPI\_MAX}, which is the correct choice because the total parallel execution time is determined by the slowest process.
+
+\subsection{Sequential Implementation}
+
+The sequential program acts as the reference baseline for the project. It loads the input, optionally accepts runtime overrides such as iteration count or timestep size, measures elapsed time, executes the simulation loop, and optionally writes a summary file.
+
+Within every iteration, it first resets all particle forces to zero. It then loops over the full particle array and computes the net force on each particle using the shared force routine. After the force phase is complete, it updates all particles through the shared update routine.
+
+The sequential version is important for two reasons. First, it is the simplest execution model and therefore the easiest version to validate during development. Second, it provides the baseline time used to compute speedup and efficiency for the parallel implementations.
+
+\subsection{OpenMP Parallelization Approach}
+
+The OpenMP version preserves the same high-level simulation structure as the sequential baseline but parallelizes the loops that operate independently across particles. Three loops are parallelized using \texttt{\#pragma omp parallel for schedule(static)}:
+
+\begin{itemize}
+    \item force reset,
+    \item force computation,
+    \item particle update.
+\end{itemize}
+
+This is a natural shared-memory parallelization strategy because each iteration of the outer particle loop writes to a different particle entry while reading a stable view of the entire particle array. In the force computation phase, one thread computes the net force for one particle index, and another thread computes the net force for another particle index. Since the target force slots are different, the implementation avoids race conditions without needing locks.
+
+The use of \texttt{schedule(static)} is also reasonable here. Every particle performs almost the same amount of arithmetic work because it interacts with nearly all other particles, so a static division of iterations gives a balanced workload with low scheduling overhead.
+
+The project brief mentions using reductions where needed. In the current implementation, a reduction is not required for force accumulation because each thread computes the complete force vector for a distinct particle index using a private local accumulator inside the shared force routine, then writes the final result once to \texttt{force[i]}. This still aligns with the project requirement because the main goal is thread-safe parallel force computation, and the chosen ownership pattern avoids shared updates to the same force slot.
+
+One important observation is that OpenMP is not free. For very small problem sizes, thread creation, synchronization, and repeated entry into parallel regions can cost more time than the saved computation. This behavior appears clearly in the experimental results.
+
+\subsection{MPI Parallelization Approach}
+
+The MPI version targets distributed-memory parallelism. Unlike threads, MPI processes do not share memory, so each process has its own local address space. As a result, the implementation must explicitly define both the work partition and the communication step that keeps all processes synchronized.
+
+The code partitions the particle array into contiguous ranges. If the number of particles is not divisible by the number of processes, the first few processes receive one extra particle so that the imbalance is never larger than one particle. This is a simple and effective load-balancing strategy for a direct N-body solver because the work per particle is approximately uniform.
+
+Each MPI process keeps a full copy of the current global particle state for reading, but it only computes forces and updates positions for its owned range. After local updates are finished, the process packs the updated position and velocity values of its local particles into a contiguous buffer. The program then calls \texttt{MPI\_Allgatherv} so that every process receives the updated state from all other processes before the next timestep begins.
+
+The assignment recommends exchanging particle data each timestep with a collective such as \texttt{MPI\_Allgather}. The implemented \texttt{MPI\_Allgatherv} call is a natural extension of that recommendation. A fixed-size gather operation would assume that every process owns the same number of particles, which is not always true when $N \bmod P \neq 0$. With \texttt{MPI\_Allgatherv}, the implementation can safely handle uneven particle counts while keeping the communication logic correct. The code also exchanges both position and velocity, not only position, because the next timestep requires the full updated dynamic state of every particle.
+
+The MPI design achieves parallelism by reducing the computation handled by each process from roughly $\mathcal{O}(N^2)$ to $\mathcal{O}(N^2 / P)$ per process, but it introduces a communication cost after every iteration. In this implementation, each process sends the updated state of its local particles and receives a full global state consisting of four doubles per particle: \texttt{x}, \texttt{y}, \texttt{v\_x}, and \texttt{v\_y}. Therefore, the computation-to-communication ratio improves as the problem size grows.
+
+\subsection{Solution-Level Workflow}
+
+Figure~\ref{fig:workflow} presents the simulation workflow at the solution level rather than the line-by-line code level. The figure emphasizes the common pipeline shared by all implementations and highlights that MPI adds an end-of-timestep synchronization stage before the next iteration starts.
+
+\begin{figure}[H]
+\centering
+\resizebox{0.97\textwidth}{!}{%
+\begin{tikzpicture}[node distance=1.25cm and 1.2cm]
+    \node[process] (start) {Start simulation};
+    \node[process, below=of start] (load) {Read configuration\\and particle input};
+    \node[process, below=of load] (init) {Initialize timer and\\execution settings};
+    \node[process, below=of init] (reset) {Reset force accumulators};
+    \node[process, below=of reset] (compute) {Compute net force\\for each particle};
+    \node[note, right=2.1cm of compute] (workers) {Sequential: one worker\\OpenMP: threads split particle loop\\MPI: each process computes its owned subset};
+    \node[process, below=of compute] (update) {Update velocity and\\position};
+    \node[note, right=2.1cm of update] (ownership) {Sequential and OpenMP update all particles\\MPI updates only the owned local block};
+    \node[decision, below=1.45cm of update] (mpi) {MPI implementation?};
+    \node[process, right=2.8cm of mpi] (gather) {Synchronize updated global state\\with \texttt{MPI\_Allgatherv}};
+    \node[decision, below=1.55cm of mpi] (done) {More timesteps?};
+    \node[process, below=1.5cm of done] (summary) {Record elapsed time\\and write summary output};
+    \node[process, below=of summary] (end) {End simulation};
+
+    \draw[line] (start) -- (load);
+    \draw[line] (load) -- (init);
+    \draw[line] (init) -- (reset);
+    \draw[line] (reset) -- (compute);
+    \draw[line] (compute) -- (update);
+    \draw[line] (compute) -- (workers);
+    \draw[line] (update) -- (ownership);
+    \draw[line] (update) -- (mpi);
+    \draw[line] (mpi) -- node[above]{yes} (gather);
+    \draw[line] (gather) |- (done.east);
+    \draw[line] (mpi) -- node[left]{no} (done);
+    \draw[line] (done) -- node[left]{no} (summary);
+    \draw[line] (summary) -- (end);
+    \draw[line] (done.west) -| ++(-2.3,0) |- node[pos=0.2,left]{yes} (reset.west);
+\end{tikzpicture}
+}
+\caption{Solution-level workflow of the N-body simulation showing the shared timestep pipeline and the MPI-specific synchronization that prepares the next timestep.}
+\label{fig:workflow}
+\end{figure}
+
+\section{Results}
+
+\subsection{Experimental Setup}
+
+The benchmark data in this report was generated from the current repository using the prepared datasets in \texttt{data/} and the automation script \texttt{run\_experiments.ps1}. The script runs three particle-count cases:
+
+\begin{itemize}
+    \item $N = 32$,
+    \item $N = 128$,
+    \item $N = 512$.
+\end{itemize}
+
+Each case uses the same simulation parameters stored in the input files:
+
+\begin{itemize}
+    \item iterations $= 200$,
+    \item $dt = 0.005$,
+    \item $G = 1.0$,
+    \item softening $= 10^{-6}$.
+\end{itemize}
+
+For every input size, the following configurations were executed:
+
+\begin{itemize}
+    \item sequential with one process,
+    \item OpenMP with 2 threads,
+    \item OpenMP with 4 threads,
+    \item MPI with 2 processes,
+    \item MPI with 4 processes.
+\end{itemize}
+
+The repository stores one summary file per run in the \texttt{results/} directory. These summary files record elapsed wall-clock time for the completed simulation. The available data is therefore sufficient for comparative timing analysis, but it does not include repeated-trial statistics or hardware counters. For that reason, the discussion below focuses on the observed trends rather than making claims about absolute performance portability across machines.
+
+\subsection{Performance Metrics}
+
+Three metrics were used to evaluate performance:
+
+\begin{itemize}
+    \item \textbf{Execution time} $T_p$: total elapsed wall-clock time for a run using $p$ workers.
+    \item \textbf{Speedup} $S_p$: the ratio between sequential runtime and parallel runtime.
+    \item \textbf{Efficiency} $E_p$: the speedup divided by the number of workers.
+\end{itemize}
+
+The formulas are:
+
+\[
+S_p = \frac{T_1}{T_p}, \qquad E_p = \frac{S_p}{p}
+\]
+
+where $T_1$ is the sequential runtime for the same dataset and $p$ is either the thread count for OpenMP or the process count for MPI.
+
+\subsection{Experimental Results}
+
+\begin{table}[H]
+\centering
+\begin{tabular}{lcccc}
+\toprule
+\textbf{Implementation} & \textbf{Workers} & \textbf{Time (s)} & \textbf{Speedup} & \textbf{Efficiency} \\
+\midrule
+Sequential & 1 & 0.0024447 & 1.00 & 1.00 \\
+OpenMP & 2 threads & 0.0183113 & 0.13 & 0.07 \\
+OpenMP & 4 threads & 0.0226908 & 0.11 & 0.03 \\
+MPI & 2 processes & 0.0027808 & 0.88 & 0.44 \\
+MPI & 4 processes & 0.0023888 & 1.02 & 0.26 \\
+\bottomrule
+\end{tabular}
+\caption{Measured performance for the $N = 32$ dataset.}
+\label{tab:n32}
+\end{table}
+
+\begin{table}[H]
+\centering
+\begin{tabular}{lcccc}
+\toprule
+\textbf{Implementation} & \textbf{Workers} & \textbf{Time (s)} & \textbf{Speedup} & \textbf{Efficiency} \\
+\midrule
+Sequential & 1 & 0.0427318 & 1.00 & 1.00 \\
+OpenMP & 2 threads & 0.0388238 & 1.10 & 0.55 \\
+OpenMP & 4 threads & 0.0404547 & 1.06 & 0.26 \\
+MPI & 2 processes & 0.0269722 & 1.58 & 0.79 \\
+MPI & 4 processes & 0.0200022 & 2.14 & 0.53 \\
+\bottomrule
+\end{tabular}
+\caption{Measured performance for the $N = 128$ dataset.}
+\label{tab:n128}
+\end{table}
+
+\begin{table}[H]
+\centering
+\begin{tabular}{lcccc}
+\toprule
+\textbf{Implementation} & \textbf{Workers} & \textbf{Time (s)} & \textbf{Speedup} & \textbf{Efficiency} \\
+\midrule
+Sequential & 1 & 0.6923780 & 1.00 & 1.00 \\
+OpenMP & 2 threads & 0.4743650 & 1.46 & 0.73 \\
+OpenMP & 4 threads & 0.3838890 & 1.80 & 0.45 \\
+MPI & 2 processes & 0.3794970 & 1.82 & 0.91 \\
+MPI & 4 processes & 0.2860570 & 2.42 & 0.61 \\
+\bottomrule
+\end{tabular}
+\caption{Measured performance for the $N = 512$ dataset.}
+\label{tab:n512}
+\end{table}
+
+\subsection{Performance Analysis}
+
+\subsubsection{Time Comparison Between the Three Approaches}
+
+The results show a clear size-dependent pattern. For the smallest case, $N = 32$, the sequential baseline is effectively the strongest reference because the problem is too small to benefit meaningfully from thread or process coordination overhead. OpenMP is significantly slower in this regime, while MPI only appears competitive because the total runtime is so small that tiny timing variations have a visible impact on the speedup formula.
+
+At $N = 128$, the amount of arithmetic work becomes large enough for parallel execution to provide a real gain. OpenMP moves from a slowdown to a modest speedup, while MPI shows a stronger improvement, reaching 2.14 times speedup with 4 processes.
+
+At $N = 512$, the parallel benefit becomes much clearer. The sequential runtime is 0.6923780 seconds, OpenMP with 4 threads reduces the time to 0.3838890 seconds, and MPI with 4 processes achieves the best recorded time of 0.2860570 seconds. This demonstrates that the direct N-body computation becomes increasingly suitable for parallel execution as the particle count grows.
+
+\subsubsection{OpenMP Scalability and Thread Efficiency}
+
+The OpenMP implementation scales in the expected direction for medium and large cases, but the scaling is not ideal. For $N = 128$, increasing the thread count from 2 to 4 does not provide a proportional gain: the speedup changes only from 1.10 to 1.06, and efficiency drops from 0.55 to 0.26. This suggests that the cost of synchronization and entering multiple parallel regions per iteration becomes non-negligible relative to the useful work.
+
+For $N = 512$, OpenMP performs better. The 2-thread configuration reaches a speedup of 1.46 with efficiency 0.73, while the 4-thread configuration reaches a speedup of 1.80 with efficiency 0.45. The speedup still grows sublinearly, which is normal in shared-memory programs due to thread-management overhead, memory-bandwidth pressure, cache effects, and the serial parts that remain outside the parallel loops.
+
+The OpenMP data also illustrates why thread efficiency must be interpreted together with problem size. When the workload per thread is too small, the fixed cost of parallelism dominates. When the workload becomes larger, the same overhead is amortized over more force calculations and the implementation becomes more worthwhile.
+
+\subsubsection{MPI Scalability and Communication Overhead}
+
+The MPI version exhibits the strongest scaling trend in the available results. At $N = 128$, the runtime decreases from 0.0427318 seconds sequentially to 0.0269722 seconds with 2 processes and to 0.0200022 seconds with 4 processes. At $N = 512$, MPI reaches 1.82 times speedup with 2 processes and 2.42 times speedup with 4 processes.
+
+This improvement is achieved despite the communication phase that occurs every iteration. After each local update, the implementation performs an \texttt{MPI\_Allgatherv} operation to exchange the updated particle state among all processes. That communication is the main MPI-specific overhead in the design. Each process only updates its owned subset, but every process must receive the full set of updated positions and velocities before the next iteration begins.
+
+For small inputs, this communication cost is hard to justify because the total computation is small. For larger inputs, however, the local force computation remains dominant and the communication overhead becomes easier to amortize. This explains why MPI performs much better at $N = 512$ than at $N = 32$.
+
+The MPI efficiency numbers also show an important pattern. At $N = 512$, 2 processes achieve efficiency 0.91, which is excellent. Moving to 4 processes improves runtime further, but efficiency falls to 0.61 because the communication and synchronization cost becomes more visible as the worker count grows.
+
+\subsubsection{Load Balancing}
+
+The current project benefits from a naturally balanced computational pattern. In both the sequential and OpenMP versions, each particle participates in nearly the same amount of work because the direct force model evaluates interactions against the full particle array. This makes a static OpenMP schedule effective and simple.
+
+The MPI version also uses a balanced strategy. The partition logic assigns either $\lfloor N / P \rfloor$ or $\lceil N / P \rceil$ particles to each process, which means the difference between any two processes is at most one particle. Since the work per particle is approximately uniform, this results in a good load balance with very little scheduling complexity.
+
+Because of this regular structure, the main limitation of the current implementation is not load imbalance but rather coordination overhead, especially for small problem sizes or higher worker counts.
+
+\subsubsection{Main Bottlenecks}
+
+Several bottlenecks appear consistently across the three implementations:
+
+\begin{itemize}
+    \item \textbf{Quadratic force computation}: the dominant cost is the $\mathcal{O}(N^2)$ interaction loop.
+    \item \textbf{OpenMP synchronization overhead}: the OpenMP version launches multiple parallel loops per iteration, and that cost becomes noticeable for small and medium workloads.
+    \item \textbf{MPI communication}: \texttt{MPI\_Allgatherv} must run every iteration so that all processes see a consistent global state.
+    \item \textbf{Memory traffic}: all approaches repeatedly read particle positions and write updated force or state values, which can limit scaling as worker count grows.
+\end{itemize}
+
+Another practical bottleneck is methodological rather than algorithmic: the benchmark summaries capture single elapsed-time values rather than repeated averages. This is acceptable for a project report, but it means extremely small runtime differences, especially in the $N = 32$ case, should be interpreted cautiously.
+
+\section{Discussion}
+
+\subsection{Challenges Faced}
+
+One of the main challenges in this project was keeping three implementations logically consistent while changing the execution model. Parallel programs are much easier to compare and debug when they share the same input parser, data structures, and force formula. The project addresses this by centralizing those responsibilities in the \texttt{core/} directory.
+
+Another challenge was maintaining a stable particle state throughout each timestep. The force phase must read a consistent snapshot of the system, and the update phase must happen only after all required forces have been computed. This ordering is easy to violate accidentally in a parallel program, so preserving the same timestep contract across sequential, OpenMP, and MPI versions was essential.
+
+For OpenMP, the main challenge was avoiding race conditions while still gaining useful parallelism. The chosen strategy of parallelizing the outer particle loop solved this cleanly because each thread writes to a separate particle slot.
+
+For MPI, the central difficulty was data ownership and synchronization. Since processes do not share memory, the implementation needed a correct partitioning policy, a way to exchange updated state after each iteration, and a timing method that reflects the true completion time of the whole parallel run.
+
+\subsection{Debugging Strategies}
+
+The debugging process relied on a staged approach:
+
+\begin{itemize}
+    \item validate the sequential version first as the functional baseline,
+    \item keep shared physics and I/O logic in common source files to reduce duplicated bugs,
+    \item run the same input files through all implementations,
+    \item store summary outputs to enable consistent timing comparison.
+\end{itemize}
+
+This strategy is especially helpful in parallel projects because many apparent ``parallel'' bugs are actually logic mismatches between versions. By sharing the force and update routines, the project reduces that risk significantly.
+
+The input validation logic also played a debugging role. Rejecting invalid particle counts, non-positive masses, or malformed input rows at load time prevents confusing failures later in the simulation loop.
+
+\subsection{Observations on Performance}
+
+Several performance observations emerge from the results:
+
+\begin{itemize}
+    \item Very small workloads are poor candidates for aggressive parallelization because the overhead can exceed the saved computation.
+    \item OpenMP benefits from the regular, independent particle loop structure, but its gains remain sensitive to thread-management cost and memory behavior.
+    \item MPI provides the strongest speedup in the tested larger cases because it reduces the local compute load substantially, although this comes with explicit communication cost.
+    \item Increasing worker count improves runtime only when the added parallel work is large enough to dominate synchronization and communication overhead.
+\end{itemize}
+
+It is also worth noting that the current MPI implementation keeps a full particle copy on every process and exchanges the complete updated dynamic state every iteration. This is a straightforward and correct design for the assignment, but it would become more expensive for much larger systems. A more advanced implementation might overlap communication with computation or communicate only the minimum data needed at the right stage.
+
+\section{Conclusion}
+
+\subsection{Summary of Findings}
+
+This project successfully implements the direct gravitational N-body simulation in three forms: sequential, OpenMP, and MPI. The shared-core design keeps the physical model and file formats consistent, which makes the comparison between execution strategies more meaningful.
+
+The experimental results show that the sequential baseline is most competitive for very small inputs, where parallel overhead dominates. As the particle count increases, both OpenMP and MPI become more useful. In the current benchmark set, MPI delivers the best runtime for the largest tested case, while OpenMP also provides a clear improvement over the sequential baseline once the problem becomes sufficiently large.
+
+\subsection{Possible Improvements}
+
+Several improvements could extend the project further:
+
+\begin{itemize}
+    \item reduce algorithmic complexity using an approximation method such as Barnes-Hut instead of the direct $\mathcal{O}(N^2)$ solver,
+    \item redesign the particle layout from an array-of-structures format to a structure-of-arrays format to improve cache locality and vectorization potential,
+    \item reduce OpenMP overhead by reusing a single parallel region across more of the timestep work,
+    \item improve MPI communication by exploring overlap between computation and data exchange or by using a more compact communication strategy,
+    \item extend the evaluation with repeated trials, average runtime, and standard deviation,
+    \item investigate a hybrid MPI + OpenMP version for multi-node and multi-core scalability.
+\end{itemize}
+
+Overall, the project demonstrates the core lesson of parallel performance engineering: parallelism becomes valuable when the useful computation is large enough to amortize coordination cost, and the most effective parallel strategy depends strongly on the memory model and communication requirements of the target system.
+
+\end{document}

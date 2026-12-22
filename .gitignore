@@ -1,0 +1,25 @@
+# Build output
+bin/
+build/
+*.o
+*.obj
+*.exe
+*.dSYM/
+sequential/nbody_seq
+openmp/nbody_omp
+mpi/nbody_mpi
+
+# LaTeX build artifacts
+*.aux
+*.toc
+*.out
+*.fls
+*.fdb_latexmk
+*.synctex.gz
+*.log
+
+# Editors and OS
+.idea/
+.vscode/
+*.iml
+.DS_Store
